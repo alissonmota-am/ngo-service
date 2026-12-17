@@ -6,3 +6,6 @@
 .venv/
 __pycache__/
 *.pyc
+
+# Manifestos com segredos reais (laboratorio local)
+k8s/secret.yaml
