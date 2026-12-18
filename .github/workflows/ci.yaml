@@ -1,0 +1,65 @@
+name: ngo-service-build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Ferramentas de analise: versoes fixas, para a pipeline nao mudar sozinha.
+      # Elas leem o codigo e nao precisam das dependencias do projeto instaladas.
+      - name: Install analysis tools
+        run: pip install ruff==0.17.8 bandit==1.9.4 pip-audit==2.10.1
+
+      # Os passos de analise abaixo so avisam (continue-on-error). O resultado
+      # aparece no log. Endurecer depois: remover o continue-on-error.
+      - name: Lint (ruff)
+        continue-on-error: true
+        run: ruff check .
+
+      - name: SAST (bandit)
+        continue-on-error: true
+        run: bandit -r . --exclude ./.venv
+
+      - name: SCA (pip-audit)
+        continue-on-error: true
+        run: pip-audit -r requirements.lock --no-deps --disable-pip
+
+      - name: SCA (Trivy, arquivos)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+
+      # Este passo bloqueia: se a imagem nao constroi, o job falha.
+      - name: Build image
+        run: docker build -t ngo-service:ci .
+
+      - name: Scan image (Trivy)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ngo-service:ci
+          severity: CRITICAL,HIGH
+          exit-code: "0"
