@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'k8s/**'
+      - 'infra/**'
   pull_request:
     branches:
       - main
@@ -15,6 +18,14 @@ permissions:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # commitar a nova tag da imagem no k8s/deployment.yaml
+    env:
+      AWS_REGION: us-east-1
+      ECR_REPOSITORY: solidarytech-dev/ngo-service
+      # Publica em push na main e em execucao manual (workflow_dispatch).
+      # Nunca em pull request.
+      PUBLISH: ${{ github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,7 +63,7 @@ jobs:
           severity: CRITICAL,HIGH
           exit-code: "0"
 
-      # Este passo bloqueia: se a imagem nao constroi, o job falha.
+      # A imagem e construida uma vez. Este passo bloqueia: se nao constroi, o job falha.
       - name: Build image
         run: docker build -t ngo-service:ci .
 
@@ -63,3 +74,40 @@ jobs:
           image-ref: ngo-service:ci
           severity: CRITICAL,HIGH
           exit-code: "0"
+
+      # Daqui para baixo: publicacao no ECR (push na main ou execucao manual).
+      # As chaves ficam em Settings > Secrets and variables > Actions > Secrets
+      # e so sao expostas a este passo (nao ao job inteiro).
+      - name: Login to ECR
+        if: env.PUBLISH == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Tag and push image
+        if: env.PUBLISH == 'true'
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          docker tag ngo-service:ci "$IMAGE"
+          docker push "$IMAGE"
+
+      # GitOps: grava a nova imagem no manifesto. O ArgoCD observa k8s/ e faz o deploy.
+      - name: Update deployment manifest
+        if: env.PUBLISH == 'true'
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          sed -i "s|image: .*|image: $IMAGE|" k8s/deployment.yaml
+
+      - name: Commit manifest update
+        if: env.PUBLISH == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add k8s/deployment.yaml
+          git diff --cached --quiet || git commit -m "ci: atualizar imagem para ${{ github.sha }}"
+          git pull --rebase origin main
+          git push origin HEAD:main

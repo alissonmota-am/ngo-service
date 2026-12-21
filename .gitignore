@@ -9,3 +9,11 @@ __pycache__/
 
 # Manifestos com segredos reais (laboratorio local)
 k8s/secret.yaml
+
+# Terraform (infra/)
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+tfplan
+.terraform.lock.hcl
